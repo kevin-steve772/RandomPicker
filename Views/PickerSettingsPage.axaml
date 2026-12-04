@@ -39,6 +39,75 @@
             </controls:SettingsExpander>
 
             <Separator Margin="0 12 0 4"/>
+            <ci:IconText Glyph="&#xE7B3;" Text="显示" Margin="0 0 0 4"/>
+
+            <controls:SettingsExpander IconSource="{ci:FluentIconSource &#xE7B3;}"
+                                       Header="悬浮球人数"
+                                       Description="在悬浮球「抽」字下面显示人数。">
+                <controls:SettingsExpander.Footer>
+                    <ToggleSwitch IsChecked="{Binding ShowCounter, Mode=TwoWay}"/>
+                </controls:SettingsExpander.Footer>
+            </controls:SettingsExpander>
+
+            <controls:SettingsExpander IconSource="{ci:FluentIconSource &#xE7B3;}"
+                                       Header="左键菜单人数/组数"
+                                       Description="在左键弹出的抽选菜单顶部显示名单人数和小组数。">
+                <controls:SettingsExpander.Footer>
+                    <ToggleSwitch IsChecked="{Binding ShowPickMenuCounts, Mode=TwoWay}"/>
+                </controls:SettingsExpander.Footer>
+            </controls:SettingsExpander>
+
+            <Separator Margin="0 12 0 4"/>
+            <ci:IconText Glyph="&#xE9D9;" Text="权重" Margin="0 0 0 4"/>
+
+            <TextBlock Classes="l-instructive" TextWrapping="Wrap"
+                       Text="权重是相对值：权重 2 的人被抽中的概率是权重 1 的两倍；设为 0 表示不会抽到。拍照抽人时按画面里的人脸随机，不受名单权重影响。"/>
+
+            <controls:SettingsExpander IconSource="{ci:FluentIconSource &#xE9D9;}"
+                                       Header="抽中后权重 -10%"
+                                       Description="每抽中一次，把该人/组的权重乘以 0.9，避免总抽到同几个人。">
+                <controls:SettingsExpander.Footer>
+                    <ToggleSwitch IsChecked="{Binding DecayWeightOnPick, Mode=TwoWay}"/>
+                </controls:SettingsExpander.Footer>
+            </controls:SettingsExpander>
+
+            <ci:IconText Glyph="&#xE8FD;" Text="个人权重" Margin="0 12 0 2"/>
+            <ItemsControl ItemsSource="{Binding PersonWeightRows}"
+                          IsVisible="{Binding HasPersonWeights}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid ColumnDefinitions="*,220,Auto" Margin="0 2">
+                            <TextBlock Grid.Column="0" Text="{Binding Name}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            <Slider Grid.Column="1" Minimum="0" Maximum="10"
+                                    VerticalAlignment="Center"
+                                    Value="{Binding Weight, Mode=TwoWay}"/>
+                            <TextBlock Grid.Column="2" Text="{Binding WeightText}"
+                                       MinWidth="44" TextAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ci:IconText Glyph="&#xE716;" Text="小组权重" Margin="0 12 0 2"/>
+            <ItemsControl ItemsSource="{Binding GroupWeightRows}"
+                          IsVisible="{Binding HasGroupWeights}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid ColumnDefinitions="*,220,Auto" Margin="0 2">
+                            <TextBlock Grid.Column="0" Text="{Binding Name}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            <Slider Grid.Column="1" Minimum="0" Maximum="10"
+                                    VerticalAlignment="Center"
+                                    Value="{Binding Weight, Mode=TwoWay}"/>
+                            <TextBlock Grid.Column="2" Text="{Binding WeightText}"
+                                       MinWidth="44" TextAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Separator Margin="0 12 0 4"/>
             <ci:IconText Glyph="&#xE722;" Text="拍照抽人" Margin="0 0 0 4"/>
 
             <TextBlock Classes="l-instructive" TextWrapping="Wrap"

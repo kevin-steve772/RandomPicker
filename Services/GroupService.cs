@@ -245,16 +245,27 @@ public sealed class GroupService : IDisposable
 
         if (_groups.Count == 1)
         {
-            settings.LastPickedGroup = _groups[0].Name;
-            return _groups[0];
+            var only = _groups[0];
+            settings.LastPickedGroup = only.Name;
+            if (settings.DecayWeightOnPick)
+            {
+                settings.DecayGroupWeight(only.Name);
+            }
+
+            return only;
         }
 
         var candidates = BuildCandidates(settings);
-        var picked = candidates[RandomNumberGenerator.GetInt32(candidates.Count)];
+        var picked = WeightedRandom.Choose(candidates, x => settings.GetGroupWeight(x.Name));
 
         if (settings.Mode == PickMode.NoRepeat)
         {
             settings.DrawnGroupsThisRound.Add(picked.Name);
+        }
+
+        if (settings.DecayWeightOnPick)
+        {
+            settings.DecayGroupWeight(picked.Name);
         }
 
         settings.LastPickedGroup = picked.Name;
@@ -263,10 +274,11 @@ public sealed class GroupService : IDisposable
 
     private List<PickerGroup> BuildCandidates(PickerSettings settings)
     {
+        var eligible = GetEligibleGroups(settings);
         if (settings.Mode == PickMode.NoRepeat)
         {
-            // 本轮没抽过的组。抽完一轮就清空重来。
-            var remaining = _groups
+            // 0 权重的小组不参与抽选；正权重小组都抽过后，直接开始新一轮。
+            var remaining = eligible
                 .Where(x => !settings.DrawnGroupsThisRound.Contains(x.Name, StringComparer.Ordinal))
                 .ToList();
             if (remaining.Count > 0)
@@ -275,7 +287,7 @@ public sealed class GroupService : IDisposable
             }
 
             settings.DrawnGroupsThisRound.Clear();
-            remaining = [.._groups];
+            remaining = [..eligible];
 
             // 新一轮的第一抽回避上一轮最后一个人，免得看起来像「连着抽到同一个」。
             if (remaining.Count > 1 && settings.LastPickedGroup is { } last)
@@ -287,15 +299,22 @@ public sealed class GroupService : IDisposable
         }
 
         // 纯随机模式：只回避和上一次同一组。
-        var pool = _groups.ToList();
+        var pool = eligible.ToList();
         if (settings.LastPickedGroup is { } previous)
         {
             pool.RemoveAll(x => string.Equals(x.Name, previous, StringComparison.Ordinal));
         }
 
-        return pool.Count > 0 ? pool : [.._groups];
+        return pool.Count > 0 ? pool : eligible;
     }
 
+    private List<PickerGroup> GetEligibleGroups(PickerSettings settings)
+    {
+        var weighted = _groups.Where(x => settings.GetGroupWeight(x.Name) > 0).ToList();
+        return weighted.Count > 0 ? weighted : [.._groups];
+    }
+
+    /// <summary>轮闪动画用等概率预览，不应用权重，也不修改本轮抽选状态。</summary>
     public PickerGroup? PeekRandom(PickerSettings settings)
     {
         if (_groups.Count == 0)
@@ -303,8 +322,30 @@ public sealed class GroupService : IDisposable
             return null;
         }
 
-        var candidates = BuildCandidates(settings);
-        return candidates.Count > 0 ? candidates[RandomNumberGenerator.GetInt32(candidates.Count)] : null;
+        var candidates = BuildPreviewCandidates(settings);
+        return candidates[RandomNumberGenerator.GetInt32(candidates.Count)];
+    }
+
+    private List<PickerGroup> BuildPreviewCandidates(PickerSettings settings)
+    {
+        var pool = _groups.ToList();
+        if (settings.Mode == PickMode.NoRepeat)
+        {
+            var remaining = pool
+                .Where(x => !settings.DrawnGroupsThisRound.Contains(x.Name, StringComparer.Ordinal))
+                .ToList();
+            if (remaining.Count > 0)
+            {
+                return remaining;
+            }
+        }
+
+        if (pool.Count > 1 && settings.LastPickedGroup is { } previous)
+        {
+            pool.RemoveAll(x => string.Equals(x.Name, previous, StringComparison.Ordinal));
+        }
+
+        return pool.Count > 0 ? pool : [.._groups];
     }
 
     /// <summary>「不重复」模式下手动开始新一轮。</summary>
@@ -316,14 +357,18 @@ public sealed class GroupService : IDisposable
     /// <summary>本轮还剩多少组没抽到。</summary>
     public int RemainingInRound(PickerSettings settings)
     {
+        var eligible = GetEligibleGroups(settings);
         if (settings.Mode != PickMode.NoRepeat)
         {
-            return _groups.Count;
+            return eligible.Count;
         }
 
-        return Math.Max(0, _groups.Count - _groups.Count(x =>
+        return Math.Max(0, eligible.Count - eligible.Count(x =>
             settings.DrawnGroupsThisRound.Contains(x.Name, StringComparer.Ordinal)));
     }
+
+    /// <summary>当前可参与抽选的小组数；全组权重为 0 时按等概率处理。</summary>
+    public int EligibleCount(PickerSettings settings) => GetEligibleGroups(settings).Count;
 
     public void Dispose()
     {

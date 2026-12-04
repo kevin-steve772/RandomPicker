@@ -60,6 +60,12 @@ public class PickerHostService : IHostedService
     /// <summary>小组服务。设置页拿它显示组数。</summary>
     public GroupService? Groups => _groups;
 
+    /// <summary>名单服务。设置页拿它列出每个人来配权重。</summary>
+    public RosterService? Roster => _roster;
+
+    /// <summary>设置页改完显示选项后，让悬浮球和抽选菜单立刻刷新。</summary>
+    public void RefreshPickerWindow() => _window?.RefreshDisplay();
+
     /// <summary>插件配置目录。拍照要存原图时用。</summary>
     public string ConfigFolder => _configFolder;
 

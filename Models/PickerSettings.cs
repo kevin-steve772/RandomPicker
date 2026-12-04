@@ -77,6 +77,106 @@ public class PickerSettings
     /// <summary>上一次抽到的小组，用于「随机抽选」模式回避连抽同组。</summary>
     public string? LastPickedGroup { get; set; }
 
+    #region 权重
+
+    /// <summary>
+    /// 每个人的抽取权重。没登记的人按 1 处理。
+    /// </summary>
+    /// <remarks>
+    /// 权重是<b>相对值</b>：A=2、B=1 时 A 被抽中的概率是 B 的两倍。
+    /// 按姓名存成字典，名单里暂时删掉的人不会丢权重，加回来还能接着用。
+    /// 设成 0 表示不会抽到（除非所有人都设成了 0，那时退回等概率）。
+    /// </remarks>
+    public Dictionary<string, double> PersonWeights { get; set; } = new();
+
+    /// <summary>每个小组的抽取权重。没登记的组按 1 处理。</summary>
+    public Dictionary<string, double> GroupWeights { get; set; } = new();
+
+    /// <summary>
+    /// 抽中之后把该人/组的权重乘以 0.9。
+    /// </summary>
+    /// <remarks>
+    /// 用来抑制「老是抽到同几个人」。默认开，可在设置页关掉。
+    /// 权重不会因为衰减变成 0：最低停在 0.01，仍然留一线被抽中的机会。
+    /// </remarks>
+    public bool DecayWeightOnPick { get; set; } = true;
+
+    /// <summary>是否在悬浮球「抽」字下面显示人数。</summary>
+    public bool ShowCounter { get; set; } = true;
+
+    /// <summary>是否在左键抽选菜单顶部显示人数和组数。</summary>
+    public bool ShowPickMenuCounts { get; set; } = true;
+
+    /// <summary>没登记权重时使用的默认值。</summary>
+    private const double DefaultWeight = 1.0;
+
+    /// <summary>设置页滑块支持的最大权重。</summary>
+    private const double MaxWeight = 10.0;
+
+    /// <summary>衰减的下限。再抽也不会低于这个值，避免变成永远不会被抽中。</summary>
+    private const double MinDecayedWeight = 0.01;
+
+    /// <summary>取某个人的权重，没登记时返回默认值。</summary>
+    public double GetPersonWeight(string name) =>
+        PersonWeights.TryGetValue(name, out var weight) &&
+        !double.IsNaN(weight) && !double.IsInfinity(weight) && weight >= 0
+            ? Math.Min(weight, MaxWeight)
+            : DefaultWeight;
+
+    /// <summary>取某个小组的权重，没登记时返回默认值。</summary>
+    public double GetGroupWeight(string name) =>
+        GroupWeights.TryGetValue(name, out var weight) &&
+        !double.IsNaN(weight) && !double.IsInfinity(weight) && weight >= 0
+            ? Math.Min(weight, MaxWeight)
+            : DefaultWeight;
+
+    /// <summary>写某个人的权重。等于默认值时直接删掉条目，配置文件保持干净。</summary>
+    public void SetPersonWeight(string name, double weight) =>
+        SetWeight(PersonWeights, name, weight);
+
+    /// <summary>写某个小组的权重。</summary>
+    public void SetGroupWeight(string name, double weight) =>
+        SetWeight(GroupWeights, name, weight);
+
+    /// <summary>抽中后按设置衰减个人权重。</summary>
+    public void DecayPersonWeight(string name) =>
+        DecayWeight(PersonWeights, name, GetPersonWeight(name));
+
+    /// <summary>抽中后按设置衰减小组权重。</summary>
+    public void DecayGroupWeight(string name) =>
+        DecayWeight(GroupWeights, name, GetGroupWeight(name));
+
+    private static void SetWeight(Dictionary<string, double> weights, string name, double weight)
+    {
+        if (double.IsNaN(weight) || double.IsInfinity(weight))
+        {
+            return;
+        }
+
+        weight = Math.Clamp(weight, 0, MaxWeight);
+        if (Math.Abs(weight - DefaultWeight) < 1e-9)
+        {
+            weights.Remove(name);
+        }
+        else
+        {
+            weights[name] = weight;
+        }
+    }
+
+    private static void DecayWeight(Dictionary<string, double> weights, string name, double current)
+    {
+        // 已经是 0（用户明确设成「不抽」）就保持 0，不要被衰减抬上去。
+        if (current <= 0)
+        {
+            return;
+        }
+
+        weights[name] = Math.Max(MinDecayedWeight, current * 0.9);
+    }
+
+    #endregion
+
     #region 拍照抽人
 
     /// <summary>用哪个摄像头。空 = 用系统默认的第一个。</summary>

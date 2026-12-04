@@ -50,6 +50,13 @@ public partial class PickerSettingsPage : SettingsPageBase, INotifyPropertyChang
 
         DataContext = this;
         InitializeComponent();
+        RebuildWeightRows();
+        AttachedToVisualTree += (_, _) =>
+        {
+            SubscribeToRosterChanges();
+            RebuildWeightRows();
+        };
+        DetachedFromVisualTree += (_, _) => UnsubscribeFromRosterChanges();
 
         _ = LoadCamerasAsync();
     }
@@ -65,6 +72,146 @@ public partial class PickerSettingsPage : SettingsPageBase, INotifyPropertyChang
     public string GroupSummary => _service is null
         ? "插件未就绪。"
         : $"{_service.GroupsPath}\n当前 {_service.Groups?.Groups.Count ?? 0} 个小组。一行一个组，格式「G1 第一组」。";
+
+    #endregion
+
+    #region 权重
+
+    /// <summary>个人权重行，设置页里一人一条滑块。</summary>
+    public List<WeightRow> PersonWeightRows { get; private set; } = [];
+
+    /// <summary>小组权重行。</summary>
+    public List<WeightRow> GroupWeightRows { get; private set; } = [];
+
+    public bool HasPersonWeights => PersonWeightRows.Count > 0;
+
+    public bool HasGroupWeights => GroupWeightRows.Count > 0;
+
+    /// <summary>抽中后是否把该人/组的权重乘 0.9。</summary>
+    public bool DecayWeightOnPick
+    {
+        get => Settings.DecayWeightOnPick;
+        set
+        {
+            Settings.DecayWeightOnPick = value;
+            Save();
+        }
+    }
+
+    /// <summary>是否在悬浮球「抽」字下面显示人数。</summary>
+    public bool ShowCounter
+    {
+        get => Settings.ShowCounter;
+        set
+        {
+            Settings.ShowCounter = value;
+            // 悬浮窗是常驻的，改完立刻让它隐藏/显示人数，不用等下一次抽。
+            _service?.RefreshPickerWindow();
+            Save();
+        }
+    }
+
+    /// <summary>是否在左键抽选菜单顶部显示人数和组数。</summary>
+    public bool ShowPickMenuCounts
+    {
+        get => Settings.ShowPickMenuCounts;
+        set
+        {
+            Settings.ShowPickMenuCounts = value;
+            _service?.RefreshPickerWindow();
+            Save();
+        }
+    }
+
+    /// <summary>
+    /// 按当前名单和小组重建权重行。
+    /// </summary>
+    /// <remarks>
+    /// 用设置里存的字典当数据源，名单里没有的人不会出现在这里；
+    /// 但字典里残留的旧名字不会删——名单加回来时权重还在。
+    /// </remarks>
+    private void RebuildWeightRows()
+    {
+        RebuildPersonWeightRows();
+        RebuildGroupWeightRows();
+    }
+
+    private void RebuildPersonWeightRows()
+    {
+        var roster = _service?.Roster;
+        PersonWeightRows = roster?.Names
+            .Select(name => new WeightRow(
+                name,
+                Settings.GetPersonWeight(name),
+                (n, w) =>
+                {
+                    Settings.SetPersonWeight(n, w);
+                    _service?.SaveSettings();
+                }))
+            .ToList() ?? [];
+
+        Raise(nameof(PersonWeightRows), nameof(HasPersonWeights));
+    }
+
+    private void RebuildGroupWeightRows()
+    {
+        GroupWeightRows = _service?.Groups?.Groups
+            .Select(group => new WeightRow(
+                group.Name,
+                Settings.GetGroupWeight(group.Name),
+                (n, w) =>
+                {
+                    Settings.SetGroupWeight(n, w);
+                    _service?.SaveSettings();
+                }))
+            .ToList() ?? [];
+
+        Raise(nameof(GroupWeightRows), nameof(HasGroupWeights));
+    }
+
+    private void SubscribeToRosterChanges()
+    {
+        if (_service?.Roster is { } roster)
+        {
+            roster.RosterChanged += OnRosterChanged;
+        }
+
+        if (_service?.Groups is { } groups)
+        {
+            groups.GroupsChanged += OnGroupsChanged;
+        }
+    }
+
+    private void UnsubscribeFromRosterChanges()
+    {
+        if (_service?.Roster is { } roster)
+        {
+            roster.RosterChanged -= OnRosterChanged;
+        }
+
+        if (_service?.Groups is { } groups)
+        {
+            groups.GroupsChanged -= OnGroupsChanged;
+        }
+    }
+
+    private void OnRosterChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            RebuildPersonWeightRows();
+            Raise(nameof(RosterSummary));
+        });
+    }
+
+    private void OnGroupsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            RebuildGroupWeightRows();
+            Raise(nameof(GroupSummary));
+        });
+    }
 
     #endregion
 
@@ -349,4 +496,47 @@ public partial class PickerSettingsPage : SettingsPageBase, INotifyPropertyChang
     }
 
     public new event PropertyChangedEventHandler? PropertyChanged;
+}
+
+/// <summary>
+/// 设置页里的一行权重：名字 + 滑块 + 数值。
+/// </summary>
+/// <remarks>
+/// 单独实现 <see cref="INotifyPropertyChanged"/>，因为页面上的权重是一个列表，
+/// 滑块拖动时只需要刷新自己这一行，不用整页重建。
+/// </remarks>
+public sealed class WeightRow : INotifyPropertyChanged
+{
+    private readonly Action<string, double> _apply;
+    private double _weight;
+
+    public WeightRow(string name, double weight, Action<string, double> apply)
+    {
+        Name = name;
+        _weight = weight;
+        _apply = apply;
+    }
+
+    public string Name { get; }
+
+    public double Weight
+    {
+        get => _weight;
+        set
+        {
+            if (Math.Abs(value - _weight) < 1e-9)
+            {
+                return;
+            }
+
+            _weight = value;
+            _apply(Name, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Weight)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WeightText)));
+        }
+    }
+
+    public string WeightText => _weight.ToString("0.##");
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }

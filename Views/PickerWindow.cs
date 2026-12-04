@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Animation;
 using Avalonia.Media;
 using Avalonia.Media.Transformation;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using ClassIsland.RandomPicker.Interop;
 using ClassIsland.RandomPicker.Models;
@@ -59,6 +60,16 @@ public class PickerWindow : Window
     private bool _menuOpened;
     private Point _pressOrigin;
     private PixelPoint _grabOffset;
+
+    /// <summary>
+    /// 正在把保存的位置恢复到窗口上。
+    /// </summary>
+    /// <remarks>
+    /// 恢复时窗口可能还停在主屏，<see cref="ClampToScreen()"/> 若按「窗口当前所在的屏幕」夹，
+    /// 会把副屏上的保存位置硬拉回主屏。这个标记让恢复期间跳过那次自动夹取，
+    /// 改由 <see cref="OnOpened"/> 按保存点所在的屏幕显式处理。
+    /// </remarks>
+    private bool _restoringPosition;
 
     public PickerWindow(PickerSettings settings, RosterService roster, GroupService groups)
     {
@@ -140,7 +151,13 @@ public class PickerWindow : Window
         PointerReleased += OnPointerReleased;
         PointerEntered += (_, _) => _knob.Opacity = 0.92;
         PointerExited += (_, _) => _knob.Opacity = 1.0;
-        PositionChanged += (_, _) => ClampToScreen();
+        PositionChanged += (_, _) =>
+        {
+            if (!_restoringPosition)
+            {
+                ClampToScreen();
+            }
+        };
 
         _roster.RosterChanged += (_, _) => Dispatcher.UIThread.Post(RefreshCounter);
     }
@@ -196,12 +213,19 @@ public class PickerWindow : Window
     /// <summary>刷新圆钮上的剩余人数。</summary>
     public void RefreshCounter()
     {
+        // 人数可以整块关掉，关掉时只留「抽」字，圆钮更安静。
+        _counter.IsVisible = _settings.ShowCounter;
         if (_busy)
         {
             return;
         }
 
         _label.Text = "抽";
+
+        if (!_settings.ShowCounter)
+        {
+            return;
+        }
 
         if (_settings.Mode == PickMode.Photo)
         {
@@ -210,7 +234,7 @@ public class PickerWindow : Window
             return;
         }
 
-        var total = _roster.Names.Count;
+        var total = _roster.EligibleCount(_settings);
         if (total == 0)
         {
             _counter.Text = "空";
@@ -223,6 +247,16 @@ public class PickerWindow : Window
             : total.ToString();
     }
 
+    /// <summary>设置页的显示选项变更时，立即刷新悬浮球和已创建的抽选菜单。</summary>
+    public void RefreshDisplay()
+    {
+        RefreshCounter();
+        if (_pickMenu is not null)
+        {
+            _pickMenu.ItemsSource = BuildPickMenuItems();
+        }
+    }
+
     /// <summary>
     /// 拍照抽人的忙碌态。
     /// </summary>
@@ -233,6 +267,7 @@ public class PickerWindow : Window
     public void SetBusy(bool busy)
     {
         _busy = busy;
+        _counter.IsVisible = _settings.ShowCounter;
         if (busy)
         {
             _label.Text = "📷";
@@ -253,10 +288,10 @@ public class PickerWindow : Window
     {
         base.OnOpened(e);
 
-        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
         if (_settings.WindowX == int.MinValue || _settings.WindowY == int.MinValue)
         {
             // 首次运行：摆在主屏右下角靠里一点的位置。
+            var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
             if (screen is not null)
             {
                 var scaling = screen.Scaling <= 0 ? 1.0 : screen.Scaling;
@@ -268,10 +303,24 @@ public class PickerWindow : Window
         }
         else
         {
-            Position = new PixelPoint(_settings.WindowX, _settings.WindowY);
+            // 上次拖到哪儿就回哪儿。按保存点所在的屏幕来夹，不能按窗口当前所在的屏幕——
+            // 窗口刚创建时还在主屏，多显示器下会把副屏上的位置误夹回主屏。
+            var saved = new PixelPoint(_settings.WindowX, _settings.WindowY);
+            var target = Screens.ScreenFromPoint(saved) ?? Screens.Primary;
+
+            _restoringPosition = true;
+            try
+            {
+                Position = saved;
+            }
+            finally
+            {
+                _restoringPosition = false;
+            }
+
+            ClampToScreen(target);
         }
 
-        ClampToScreen();
         ApplyAccent();
 
         _topmost = new TopmostEnforcer(this);
@@ -284,12 +333,15 @@ public class PickerWindow : Window
     /// <remarks>
     /// 用的是 <c>Screen.Bounds</c> 而不是 <c>WorkingArea</c>——前者含任务栏区域。
     /// 也就是允许盖住任务栏，但不允许拖出屏幕。
+    /// <para/>
+    /// 不传 <paramref name="screen"/> 时按窗口当前所在的屏幕夹；恢复保存位置时
+    /// 要传保存点所在的屏幕，否则多显示器下会被拉回主屏。
     /// </remarks>
-    private void ClampToScreen()
+    private void ClampToScreen(Screen? screen = null)
     {
-        var screen = Screens.ScreenFromWindow(this)
-                     ?? Screens.ScreenFromPoint(Position)
-                     ?? Screens.Primary;
+        screen ??= Screens.ScreenFromWindow(this)
+                   ?? Screens.ScreenFromPoint(Position)
+                   ?? Screens.Primary;
         if (screen is null)
         {
             return;
@@ -477,15 +529,19 @@ public class PickerWindow : Window
         _pickMenu.ShowAt(_knob, showAtPointer: true);
     }
 
-    /// <summary>
-    /// 抽选菜单内容：一行状态 + 两个动作。
-    /// </summary>
-    private object[] BuildPickMenuItems() =>
-    [
-        Header(BuildHeader()),
-        Item("抽个人", () => PickRequested?.Invoke(this, EventArgs.Empty)),
-        Item("抽小组", () => PickGroupRequested?.Invoke(this, EventArgs.Empty))
-    ];
+    /// <summary>抽选菜单内容：可选的状态行 + 两个动作。</summary>
+    private object[] BuildPickMenuItems()
+    {
+        var items = new List<object>(3);
+        if (_settings.ShowPickMenuCounts)
+        {
+            items.Add(Header(BuildHeader()));
+        }
+
+        items.Add(Item("抽个人", () => PickRequested?.Invoke(this, EventArgs.Empty)));
+        items.Add(Item("抽小组", () => PickGroupRequested?.Invoke(this, EventArgs.Empty)));
+        return items.ToArray();
+    }
 
     /// <summary>
     /// 菜单顶部的状态行：人数和组数一起报。
@@ -494,13 +550,13 @@ public class PickerWindow : Window
     {
         var personPart = _settings.Mode == PickMode.Photo
             ? "拍照抽人"
-            : _roster.Names.Count == 0
+            : _roster.EligibleCount(_settings) == 0
                 ? "名单是空的"
                 : _settings.Mode == PickMode.NoRepeat
-                    ? $"本轮还剩 {_roster.RemainingInRound(_settings)} / {_roster.Names.Count} 人"
-                    : $"共 {_roster.Names.Count} 人";
+                    ? $"本轮还剩 {_roster.RemainingInRound(_settings)} / {_roster.EligibleCount(_settings)} 人"
+                    : $"共 {_roster.EligibleCount(_settings)} 人";
 
-        var groupCount = _groups.Groups.Count;
+        var groupCount = _groups.EligibleCount(_settings);
         var groupPart = groupCount == 0
             ? "小组名单是空的"
             : _settings.Mode == PickMode.NoRepeat

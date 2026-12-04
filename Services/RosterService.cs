@@ -173,16 +173,27 @@ public class RosterService
 
         if (_names.Count == 1)
         {
-            settings.LastPicked = _names[0];
-            return _names[0];
+            var only = _names[0];
+            settings.LastPicked = only;
+            if (settings.DecayWeightOnPick)
+            {
+                settings.DecayPersonWeight(only);
+            }
+
+            return only;
         }
 
         var candidates = BuildCandidates(settings);
-        var picked = candidates[RandomNumberGenerator.GetInt32(candidates.Count)];
+        var picked = WeightedRandom.Choose(candidates, settings.GetPersonWeight);
 
         if (settings.Mode == PickMode.NoRepeat)
         {
             settings.DrawnThisRound.Add(picked);
+        }
+
+        if (settings.DecayWeightOnPick)
+        {
+            settings.DecayPersonWeight(picked);
         }
 
         settings.LastPicked = picked;
@@ -191,17 +202,20 @@ public class RosterService
 
     private List<string> BuildCandidates(PickerSettings settings)
     {
+        var eligible = GetEligibleNames(settings);
         if (settings.Mode == PickMode.NoRepeat)
         {
-            // 本轮没抽过的人。抽完一轮就清空重来。
-            var remaining = _names.Where(x => !settings.DrawnThisRound.Contains(x, StringComparer.Ordinal)).ToList();
+            // 0 权重的人不参与抽选；正权重的人都抽过后，直接开始新一轮。
+            var remaining = eligible
+                .Where(x => !settings.DrawnThisRound.Contains(x, StringComparer.Ordinal))
+                .ToList();
             if (remaining.Count > 0)
             {
                 return remaining;
             }
 
             settings.DrawnThisRound.Clear();
-            remaining = [.._names];
+            remaining = [..eligible];
 
             // 新一轮的第一抽回避上一轮最后一个人，免得看起来像「连着抽到同一个」。
             if (remaining.Count > 1 && settings.LastPicked is { } last)
@@ -213,15 +227,22 @@ public class RosterService
         }
 
         // 纯随机模式：只回避和上一次同一个人。
-        var pool = _names.ToList();
+        var pool = eligible.ToList();
         if (settings.LastPicked is { } previous)
         {
             pool.RemoveAll(x => string.Equals(x, previous, StringComparison.Ordinal));
         }
 
-        return pool.Count > 0 ? pool : [.._names];
+        return pool.Count > 0 ? pool : eligible;
     }
 
+    private List<string> GetEligibleNames(PickerSettings settings)
+    {
+        var weighted = _names.Where(x => settings.GetPersonWeight(x) > 0).ToList();
+        return weighted.Count > 0 ? weighted : [.._names];
+    }
+
+    /// <summary>轮闪动画用等概率预览，不应用权重，也不修改本轮抽选状态。</summary>
     public string? PeekRandom(PickerSettings settings)
     {
         if (_names.Count == 0)
@@ -229,8 +250,30 @@ public class RosterService
             return null;
         }
 
-        var candidates = BuildCandidates(settings);
-        return candidates.Count > 0 ? candidates[RandomNumberGenerator.GetInt32(candidates.Count)] : null;
+        var candidates = BuildPreviewCandidates(settings);
+        return candidates[RandomNumberGenerator.GetInt32(candidates.Count)];
+    }
+
+    private List<string> BuildPreviewCandidates(PickerSettings settings)
+    {
+        var pool = _names.ToList();
+        if (settings.Mode == PickMode.NoRepeat)
+        {
+            var remaining = pool
+                .Where(x => !settings.DrawnThisRound.Contains(x, StringComparer.Ordinal))
+                .ToList();
+            if (remaining.Count > 0)
+            {
+                return remaining;
+            }
+        }
+
+        if (pool.Count > 1 && settings.LastPicked is { } previous)
+        {
+            pool.RemoveAll(x => string.Equals(x, previous, StringComparison.Ordinal));
+        }
+
+        return pool.Count > 0 ? pool : [.._names];
     }
 
     /// <summary>「不重复」模式下手动开始新一轮。</summary>
@@ -242,14 +285,18 @@ public class RosterService
     /// <summary>本轮还剩多少人没抽到。</summary>
     public int RemainingInRound(PickerSettings settings)
     {
+        var eligible = GetEligibleNames(settings);
         if (settings.Mode != PickMode.NoRepeat)
         {
-            return _names.Count;
+            return eligible.Count;
         }
 
-        return Math.Max(0, _names.Count - _names.Count(x =>
+        return Math.Max(0, eligible.Count - eligible.Count(x =>
             settings.DrawnThisRound.Contains(x, StringComparer.Ordinal)));
     }
+
+    /// <summary>当前可参与抽选的人数；全员权重为 0 时按等概率处理，因此仍计入全名单。</summary>
+    public int EligibleCount(PickerSettings settings) => GetEligibleNames(settings).Count;
 
     public void Dispose()
     {
